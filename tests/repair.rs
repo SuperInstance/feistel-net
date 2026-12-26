@@ -24,7 +24,10 @@ fn bad_input_is_an_error() {
 fn nonlinearity_covers_output_combinations() {
     // out0 ^ out1 equals input bit 0, while each single output bit is not affine.
     let aes = aes_sbox();
-    let seven: Vec<u8> = (0..=255u8).map(|x| aes.substitute(x)).filter(|&y| y < 128).collect();
+    let seven: Vec<u8> = (0..=255u8)
+        .map(|x| aes.substitute(x))
+        .filter(|&y| y < 128)
+        .collect();
     let t: [u8; 256] = std::array::from_fn(|x| {
         let p = seven[x >> 1];
         (p & !1) << 1 | ((p ^ x as u8) & 1) << 1 | (p & 1)
