@@ -1,7 +1,9 @@
 //! S-box (Substitution Box) design and analysis.
 //!
 //! Provides configurable S-boxes with nonlinearity measurement,
-//! strict avalanche criterion checks, and construction utilities.
+//! and construction utilities.
+
+use crate::error::FeistelError;
 
 /// A substitution box mapping 8-bit values to 8-bit values.
 #[derive(Clone)]
@@ -15,22 +17,17 @@ pub struct SBox {
 impl SBox {
     /// Create a new S-box from a 256-byte lookup table.
     ///
-    /// # Panics
-    /// Panics if the table is not a permutation of 0..255.
-    pub fn new(table: [u8; 256]) -> Self {
+    /// Fails if the table is not a permutation of 0..=255.
+    pub fn new(table: [u8; 256]) -> Result<Self, FeistelError> {
         let mut seen = [false; 256];
-        for &v in &table {
-            let idx = v as usize;
-            if seen[idx] {
-                panic!("S-box must be a permutation (duplicate value: {v})");
-            }
-            seen[idx] = true;
-        }
         let mut inverse = [0u8; 256];
         for (i, &v) in table.iter().enumerate() {
+            if std::mem::replace(&mut seen[v as usize], true) {
+                return Err(FeistelError::NotAPermutation);
+            }
             inverse[v as usize] = i as u8;
         }
-        Self { table, inverse }
+        Ok(Self { table, inverse })
     }
 
     /// Apply the S-box substitution to a byte.
@@ -48,22 +45,24 @@ impl SBox {
         &self.table
     }
 
-    /// Compute the nonlinearity of the S-box.
-    /// Returns the minimum nonlinearity across all 8 Boolean component functions.
+    /// Compute the nonlinearity of the S-box: the minimum over all 255
+    /// non-zero XOR combinations of the output bits.
     /// Higher values indicate better resistance to linear cryptanalysis.
     pub fn nonlinearity(&self) -> u32 {
         let mut min_nl = u32::MAX;
-        for bit in 0..8u32 {
-            // Extract the Boolean function for this output bit
-            let f: Vec<u8> = (0u32..256)
-                .map(|x| (self.table[x as usize] >> bit) & 1)
+        for mask in 1u32..256 {
+            // Walsh-Hadamard transform of x -> (-1)^parity(mask & S(x))
+            let mut wh: Vec<i32> = self
+                .table
+                .iter()
+                .map(|&y| {
+                    if (u32::from(y) & mask).count_ones() % 2 == 0 {
+                        1
+                    } else {
+                        -1
+                    }
+                })
                 .collect();
-
-            // Compute Walsh-Hadamard transform
-            let mut wh = vec![0i32; 256];
-            for i in 0..256 {
-                wh[i] = if f[i] == 0 { 1 } else { -1 };
-            }
 
             // Iterative Walsh-Hadamard transform
             let mut stride = 1;
@@ -97,17 +96,18 @@ impl SBox {
             let j = (rng >> 33) as usize % (i + 1);
             table.swap(i, j);
         }
-        Self::new(table)
+        // A shuffle of the identity is a permutation.
+        Self::new(table).expect("shuffled identity")
     }
 }
 
 /// A simple identity S-box (no substitution).
 pub fn identity_sbox() -> SBox {
     let table: [u8; 256] = core::array::from_fn(|i| i as u8);
-    SBox::new(table)
+    SBox::new(table).expect("identity")
 }
 
-/// AES-like S-box (standard Rijndael S-box).
+/// The AES (Rijndael, FIPS 197) S-box.
 pub fn aes_sbox() -> SBox {
     const AES_SBOX: [u8; 256] = [
         0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab, 0x76,
@@ -127,7 +127,7 @@ pub fn aes_sbox() -> SBox {
         0xe1, 0xf8, 0x98, 0x11, 0x69, 0xd9, 0x8e, 0x94, 0x9b, 0x1e, 0x87, 0xe9, 0xce, 0x55, 0x28, 0xdf,
         0x8c, 0xa1, 0x89, 0x0d, 0xbf, 0xe6, 0x42, 0x68, 0x41, 0x99, 0x2d, 0x0f, 0xb0, 0x54, 0xbb, 0x16,
     ];
-    SBox::new(AES_SBOX)
+    SBox::new(AES_SBOX).expect("FIPS 197 table")
 }
 
 #[cfg(test)]
@@ -171,9 +171,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic]
-    fn test_invalid_sbox_panics() {
-        let bad_table = [0u8; 256]; // all zeros, not a permutation
-        let _ = SBox::new(bad_table);
+    fn test_invalid_sbox_is_rejected() {
+        assert!(SBox::new([0u8; 256]).is_err()); // all zeros, not a permutation
     }
 }
