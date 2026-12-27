@@ -10,4 +10,6 @@ categories = ["cryptography", "algorithms"]
 readme = "README.md"
 exclude = ["AGENT.md", "memory/", "target/"]
 
+homepage = "https://github.com/SuperInstance/feistel-net"
+documentation = "https://docs.rs/feistel-net"
 [dependencies]
