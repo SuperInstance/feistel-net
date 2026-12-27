@@ -1,5 +1,7 @@
 //! Bit-level permutation networks.
 
+use crate::error::FeistelError;
+
 /// A permutation that maps bit positions to other bit positions.
 #[derive(Clone)]
 pub struct Permutation {
@@ -10,51 +12,62 @@ pub struct Permutation {
 }
 
 impl Permutation {
-    /// Create a permutation from a mapping table.
+    /// Create a permutation from a mapping table of at most 64 entries.
     /// table[i] = j means bit position i maps to position j.
-    pub fn new(table: Vec<usize>) -> Self {
+    pub fn new(table: Vec<usize>) -> Result<Self, FeistelError> {
         let n = table.len();
-        let mut inverse = vec![0usize; n];
+        if n > 64 {
+            return Err(FeistelError::TooWide);
+        }
+        let mut inverse = vec![usize::MAX; n];
         for (i, &j) in table.iter().enumerate() {
-            assert!(j < n, "Permutation index out of range");
+            if j >= n || inverse[j] != usize::MAX {
+                return Err(FeistelError::NotAPermutation);
+            }
             inverse[j] = i;
         }
-        Self { table, inverse }
+        Ok(Self { table, inverse })
     }
 
-    /// Apply the permutation to a value with the given bit width.
-    pub fn permute(&self, input: u64, width: usize) -> u64 {
-        let mut output = 0u64;
-        for i in 0..width {
-            if (input >> i) & 1 == 1 {
-                output |= 1u64 << self.table[i];
-            }
-        }
-        output
+    /// Number of bits the permutation acts on.
+    pub fn width(&self) -> usize {
+        self.table.len()
     }
 
-    /// Apply the inverse permutation.
-    pub fn inverse_permute(&self, input: u64, width: usize) -> u64 {
-        let mut output = 0u64;
-        for i in 0..width {
-            if (input >> i) & 1 == 1 {
-                output |= 1u64 << self.inverse[i];
-            }
+    /// Apply the permutation. Fails if `input` has bits above the width.
+    pub fn permute(&self, input: u64) -> Result<u64, FeistelError> {
+        Self::apply(&self.table, input)
+    }
+
+    /// Apply the inverse permutation. Fails if `input` has bits above the width.
+    pub fn inverse_permute(&self, input: u64) -> Result<u64, FeistelError> {
+        Self::apply(&self.inverse, input)
+    }
+
+    fn apply(table: &[usize], input: u64) -> Result<u64, FeistelError> {
+        if table.len() < 64 && input >> table.len() != 0 {
+            return Err(FeistelError::TooWide);
         }
-        output
+        Ok(table
+            .iter()
+            .enumerate()
+            .fold(0, |out, (i, &j)| out | (((input >> i) & 1) << j)))
     }
 
     /// Create a simple P-box that reverses bit order.
-    pub fn reverse(width: usize) -> Self {
-        let table: Vec<usize> = (0..width).rev().collect();
-        Self::new(table)
+    pub fn reverse(width: usize) -> Result<Self, FeistelError> {
+        if width > 64 {
+            return Err(FeistelError::TooWide);
+        }
+        Self::new((0..width).rev().collect())
     }
 
     /// Create a rotation permutation.
-    pub fn rotate_left(width: usize, shift: usize) -> Self {
-        let table: Vec<usize> =
-            (0..width).map(|i| (i + shift) % width).collect();
-        Self::new(table)
+    pub fn rotate_left(width: usize, shift: usize) -> Result<Self, FeistelError> {
+        if width > 64 {
+            return Err(FeistelError::TooWide);
+        }
+        Self::new((0..width).map(|i| (i + shift % width) % width).collect())
     }
 }
 
@@ -64,24 +77,24 @@ mod tests {
 
     #[test]
     fn test_permute_roundtrip() {
-        let perm = Permutation::reverse(8);
+        let perm = Permutation::reverse(8).unwrap();
         let val: u64 = 0b10110011;
-        let p = perm.permute(val, 8);
-        let inv = perm.inverse_permute(p, 8);
+        let p = perm.permute(val).unwrap();
+        let inv = perm.inverse_permute(p).unwrap();
         assert_eq!(inv, val);
     }
 
     #[test]
     fn test_reverse_permutation() {
-        let perm = Permutation::reverse(8);
+        let perm = Permutation::reverse(8).unwrap();
         // 0b10110011 reversed is 0b11001101
-        assert_eq!(perm.permute(0b10110011u64, 8), 0b11001101);
+        assert_eq!(perm.permute(0b10110011).unwrap(), 0b11001101);
     }
 
     #[test]
     fn test_rotate_permutation() {
-        let perm = Permutation::rotate_left(4, 1);
+        let perm = Permutation::rotate_left(4, 1).unwrap();
         // 0b1010 rotated left by 1 in 4-bit = 0b0101
-        assert_eq!(perm.permute(0b1010u64, 4), 0b0101);
+        assert_eq!(perm.permute(0b1010).unwrap(), 0b0101);
     }
 }

@@ -1,4 +1,11 @@
 //! Key schedule for deriving round keys from a master key.
+//!
+//! A teaching toy: the whole key is folded into 64 bits.
+
+use crate::error::FeistelError;
+
+/// Largest number of rounds a schedule holds.
+pub const MAX_ROUNDS: usize = 1024;
 
 /// Key schedule that expands a master key into round subkeys.
 #[derive(Clone)]
@@ -12,7 +19,13 @@ impl KeySchedule {
     ///
     /// Uses a simple key expansion: each round key is derived by mixing
     /// the master key with the round number using ARX (Add-Rotate-XOR).
-    pub fn new(master_key: &[u8], num_rounds: usize) -> Self {
+    pub fn new(master_key: &[u8], num_rounds: usize) -> Result<Self, FeistelError> {
+        if master_key.is_empty() {
+            return Err(FeistelError::EmptyKey);
+        }
+        if num_rounds == 0 || num_rounds > MAX_ROUNDS {
+            return Err(FeistelError::BadRounds(num_rounds));
+        }
         // Convert master key to one or more u64 seed values
         let seed = Self::bytes_to_u64(master_key);
         let round_keys: Vec<u64> = (0..num_rounds)
@@ -26,15 +39,12 @@ impl KeySchedule {
                 k
             })
             .collect();
-        Self { round_keys }
+        Ok(Self { round_keys })
     }
 
-    /// Get the round key for a specific round.
-    ///
-    /// # Panics
-    /// Panics if round >= number of rounds.
-    pub fn round_key(&self, round: usize) -> u64 {
-        self.round_keys[round]
+    /// Get the round key for a specific round, or `None` past the last one.
+    pub fn round_key(&self, round: usize) -> Option<u64> {
+        self.round_keys.get(round).copied()
     }
 
     /// Get the number of rounds.
@@ -77,14 +87,14 @@ mod tests {
 
     #[test]
     fn test_keys_are_unique() {
-        let ks = KeySchedule::new(b"my-secret-key", 16);
+        let ks = KeySchedule::new(b"my-secret-key", 16).unwrap();
         assert!(ks.keys_are_unique());
     }
 
     #[test]
     fn test_deterministic() {
-        let ks1 = KeySchedule::new(b"test-key", 8);
-        let ks2 = KeySchedule::new(b"test-key", 8);
+        let ks1 = KeySchedule::new(b"test-key", 8).unwrap();
+        let ks2 = KeySchedule::new(b"test-key", 8).unwrap();
         for i in 0..8 {
             assert_eq!(ks1.round_key(i), ks2.round_key(i));
         }
@@ -92,8 +102,8 @@ mod tests {
 
     #[test]
     fn test_different_keys_differ() {
-        let ks1 = KeySchedule::new(b"key-one", 4);
-        let ks2 = KeySchedule::new(b"key-two", 4);
+        let ks1 = KeySchedule::new(b"key-one", 4).unwrap();
+        let ks2 = KeySchedule::new(b"key-two", 4).unwrap();
         let mut any_different = false;
         for i in 0..4 {
             if ks1.round_key(i) != ks2.round_key(i) {
@@ -106,7 +116,7 @@ mod tests {
 
     #[test]
     fn test_num_rounds() {
-        let ks = KeySchedule::new(b"key", 32);
+        let ks = KeySchedule::new(b"key", 32).unwrap();
         assert_eq!(ks.num_rounds(), 32);
         assert_eq!(ks.all_keys().len(), 32);
     }

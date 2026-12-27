@@ -21,7 +21,9 @@ impl SimpleRound {
 
     /// Create with the AES S-box.
     pub fn aes() -> Self {
-        Self { sbox: crate::sbox::aes_sbox() }
+        Self {
+            sbox: crate::sbox::aes_sbox(),
+        }
     }
 }
 
@@ -33,10 +35,7 @@ impl RoundFunction for SimpleRound {
         let b2 = self.sbox.substitute(((input >> 16) & 0xFF) as u8);
         let b3 = self.sbox.substitute(((input >> 24) & 0xFF) as u8);
 
-        let mut out = (b0 as u32)
-            | ((b1 as u32) << 8)
-            | ((b2 as u32) << 16)
-            | ((b3 as u32) << 24);
+        let mut out = (b0 as u32) | ((b1 as u32) << 8) | ((b2 as u32) << 16) | ((b3 as u32) << 24);
 
         // Mix with round key
         out ^= (round_key & 0xFFFFFFFF) as u32;
